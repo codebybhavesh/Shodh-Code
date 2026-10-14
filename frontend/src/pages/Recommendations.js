@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { FiTrendingUp, FiStar, FiClock, FiTarget } from 'react-icons/fi';
+import { FiTrendingUp, FiStar, FiClock, FiTarget, FiExternalLink, FiPlus, FiCheck } from 'react-icons/fi';
 import api from '../services/api';
 import './Recommendations.css';
 
@@ -9,6 +9,8 @@ const Recommendations = () => {
   const [recommendations, setRecommendations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [addingId, setAddingId] = useState(null);
+  const [addedIds, setAddedIds] = useState(new Set());
 
   useEffect(() => {
     fetchRecommendations();
@@ -19,14 +21,16 @@ const Recommendations = () => {
       setLoading(true);
       const response = await api.getRecommendations();
       
-      const recommendationsData = response.items.map((item, index) => ({
+      const recommendationsData = (response.items || []).map((item, index) => ({
         id: item._id,
+        problemId: item.problemId,
         title: item.title,
         platform: item.platform,
         difficulty: item.difficulty,
+        url: item.url,
         similarity: Math.random() * 0.3 + 0.7, // Mock similarity score
-        reason: `Recommended based on your ${response.tagsUsed[0] || 'coding'} practice`,
-        tags: item.tags,
+        reason: `Recommended based on your ${(response.tagsUsed && response.tagsUsed[0]) || 'coding'} practice`,
+        tags: item.tags || [],
         estimatedTime: `${Math.floor(Math.random() * 30) + 15}-${Math.floor(Math.random() * 30) + 30} min`,
         priority: index < 2 ? 'high' : index < 4 ? 'medium' : 'low'
       }));
@@ -38,6 +42,63 @@ const Recommendations = () => {
     } finally {
       setLoading(false);
     }
+  };
+
+  // Helper to build a platform search URL when item has no direct URL
+  const getPlatformUrl = (rec) => {
+    if (rec.url && rec.url.trim()) {
+      const u = rec.url.trim();
+      return u.startsWith('http://') || u.startsWith('https://') ? u : `https://${u}`;
+    }
+    const plat = (rec.platform || '').toLowerCase();
+    const encodedTitle = encodeURIComponent(rec.title);
+    if (plat.includes('leetcode')) {
+      return `https://leetcode.com/problemset/all/?search=${encodedTitle}`;
+    }
+    if (plat.includes('codeforces')) {
+      return `https://codeforces.com/problemset?search=${encodedTitle}`;
+    }
+    if (plat.includes('geeks')) {
+      return `https://www.geeksforgeeks.org/explore?page=1&search=${encodedTitle}`;
+    }
+    return `https://www.google.com/search?q=${encodeURIComponent(rec.platform + ' ' + rec.title + ' problem')}`;
+  };
+
+  const handleViewOnPlatform = (rec) => {
+    const targetUrl = getPlatformUrl(rec);
+    window.open(targetUrl, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleAddToProblems = async (rec) => {
+    try {
+      setAddingId(rec.id);
+      const problemId = rec.problemId || `${(rec.platform || 'code').toLowerCase()}-${rec.title.toLowerCase().replace(/\s+/g, '-')}`;
+      
+      await api.addSolvedProblem({
+        problemId,
+        title: rec.title,
+        tags: rec.tags,
+        difficulty: rec.difficulty,
+        platform: rec.platform,
+        url: rec.url || getPlatformUrl(rec),
+        dateSolved: new Date().toISOString()
+      });
+
+      setAddedIds(prev => new Set(prev).add(rec.id));
+    } catch (err) {
+      console.error('Failed to add problem:', err);
+      if (err.message && err.message.toLowerCase().includes('already')) {
+        setAddedIds(prev => new Set(prev).add(rec.id));
+      } else {
+        alert(err.message || 'Failed to add problem');
+      }
+    } finally {
+      setAddingId(null);
+    }
+  };
+
+  const handleSkip = (id) => {
+    setRecommendations(prev => prev.filter(r => r.id !== id));
   };
 
   const categories = [
@@ -158,72 +219,106 @@ const Recommendations = () => {
       </div>
 
       <div className="recommendations-list">
-        {filteredRecommendations.map((rec) => (
-          <div key={rec.id} className="recommendation-card">
-            <div className="recommendation-header">
-              <div className="recommendation-title">
-                <h3>{rec.title}</h3>
-                <div className="recommendation-meta">
-                  <span className="platform">{rec.platform}</span>
-                  <span className={`badge badge-${rec.difficulty.toLowerCase()}`}>
-                    {rec.difficulty}
-                  </span>
-                </div>
-              </div>
-              <div className="recommendation-score">
-                <div className="similarity-score">
-                  <span className="score-label">Similarity</span>
-                  <span 
-                    className="score-value"
-                    style={{ color: getSimilarityColor(rec.similarity) }}
-                  >
-                    {Math.round(rec.similarity * 100)}%
-                  </span>
-                </div>
-                <div className="priority-indicator">
-                  <FiStar 
-                    style={{ color: getPriorityColor(rec.priority) }}
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="recommendation-content">
-              <div className="recommendation-reason">
-                <strong>Why recommended:</strong> {rec.reason}
-              </div>
-              
-              <div className="recommendation-tags">
-                {rec.tags.map((tag, index) => (
-                  <span key={index} className="tag">{tag}</span>
-                ))}
-              </div>
-
-              <div className="recommendation-details">
-                <div className="detail-item">
-                  <FiClock />
-                  <span>Estimated time: {rec.estimatedTime}</span>
-                </div>
-                <div className="detail-item">
-                  <FiTarget />
-                  <span>Priority: {rec.priority}</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="recommendation-actions">
-              <button className="btn btn-primary">
-                Add to Problems
-              </button>
-              <button className="btn btn-secondary">
-                View on Platform
-              </button>
-              <button className="btn btn-secondary">
-                Skip for Now
-              </button>
-            </div>
+        {filteredRecommendations.length === 0 ? (
+          <div className="empty-state">
+            <div className="empty-icon">🎯</div>
+            <h3>No recommendations found</h3>
+            <p>Try selecting different category or difficulty filters</p>
           </div>
-        ))}
+        ) : (
+          filteredRecommendations.map((rec) => {
+            const isAdded = addedIds.has(rec.id);
+            const isAdding = addingId === rec.id;
+            return (
+              <div key={rec.id} className="recommendation-card">
+                <div className="recommendation-header">
+                  <div className="recommendation-title">
+                    <h3>{rec.title}</h3>
+                    <div className="recommendation-meta">
+                      <span className="platform">{rec.platform}</span>
+                      <span className={`badge badge-${rec.difficulty.toLowerCase()}`}>
+                        {rec.difficulty}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="recommendation-score">
+                    <div className="similarity-score">
+                      <span className="score-label">Similarity</span>
+                      <span 
+                        className="score-value"
+                        style={{ color: getSimilarityColor(rec.similarity) }}
+                      >
+                        {Math.round(rec.similarity * 100)}%
+                      </span>
+                    </div>
+                    <div className="priority-indicator">
+                      <FiStar 
+                        style={{ color: getPriorityColor(rec.priority) }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="recommendation-content">
+                  <div className="recommendation-reason">
+                    <strong>Why recommended:</strong> {rec.reason}
+                  </div>
+                  
+                  <div className="recommendation-tags">
+                    {rec.tags.map((tag, index) => (
+                      <span key={index} className="tag">{tag}</span>
+                    ))}
+                  </div>
+
+                  <div className="recommendation-details">
+                    <div className="detail-item">
+                      <FiClock />
+                      <span>Estimated time: {rec.estimatedTime}</span>
+                    </div>
+                    <div className="detail-item">
+                      <FiTarget />
+                      <span>Priority: {rec.priority}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="recommendation-actions">
+                  <button 
+                    className="btn btn-primary"
+                    onClick={() => handleAddToProblems(rec)}
+                    disabled={isAdding || isAdded}
+                  >
+                    {isAdded ? (
+                      <>
+                        <FiCheck /> Added to Solved
+                      </>
+                    ) : isAdding ? (
+                      'Adding...'
+                    ) : (
+                      <>
+                        <FiPlus /> Add to Solved Problems
+                      </>
+                    )}
+                  </button>
+
+                  <button 
+                    className="btn btn-secondary"
+                    onClick={() => handleViewOnPlatform(rec)}
+                  >
+                    <FiExternalLink /> View on Platform
+                  </button>
+
+                  <button 
+                    className="btn btn-secondary"
+                    onClick={() => handleSkip(rec.id)}
+                  >
+                    Skip for Now
+                  </button>
+                </div>
+              </div>
+            );
+          })
+        )}
       </div>
 
       <div className="ai-insights">
@@ -265,4 +360,4 @@ const Recommendations = () => {
   );
 };
 
-export default Recommendations; 
+export default Recommendations;
